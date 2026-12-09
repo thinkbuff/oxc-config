@@ -18,3 +18,5 @@ overrides:
   vite@*: 'catalog:'
 
 cleanupUnusedCatalogs: true
+
+minimumReleaseAge: 60
