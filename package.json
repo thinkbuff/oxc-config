@@ -1,0 +1,90 @@
+{
+  "name": "@thinkbuff/oxc-config",
+  "version": "0.0.0",
+  "description": "Opinionated, composable Oxlint and Oxfmt configurations for Vite+ and standalone Oxc projects.",
+  "homepage": "https://github.com/thinkbuff/oxc-config#readme",
+  "bugs": {
+    "url": "https://github.com/thinkbuff/oxc-config/issues"
+  },
+  "license": "MIT",
+  "author": "Eleven <eteplus@outlook.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thinkbuff/oxc-config.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./format": "./dist/format.mjs",
+    "./lint": "./dist/lint.mjs",
+    "./lint/base": "./dist/lint/base.mjs",
+    "./lint/comments": "./dist/lint/comments.mjs",
+    "./lint/playwright": "./dist/lint/playwright.mjs",
+    "./lint/react": "./dist/lint/react.mjs",
+    "./lint/strict": "./dist/lint/strict.mjs",
+    "./lint/testing": "./dist/lint/testing.mjs",
+    "./lint/vue": "./dist/lint/vue.mjs",
+    "./lint/zustand": "./dist/lint/zustand.mjs",
+    "./plugins": "./dist/plugins.mjs",
+    "./plugins/comments": "./dist/plugins/comments.mjs",
+    "./plugins/core": "./dist/plugins/core.mjs",
+    "./plugins/playwright": "./dist/plugins/playwright.mjs",
+    "./plugins/zustand": "./dist/plugins/zustand.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test",
+    "check": "vp check --deny-warnings",
+    "lint": "vp lint",
+    "fmt": "vp fmt",
+    "release": "changelogen --release",
+    "prepublishOnly": "vp run build",
+    "prepare": "vp config"
+  },
+  "dependencies": {
+    "@oxlint/plugins": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "changelogen": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "oxfmt": "catalog:peers",
+    "oxlint": "catalog:peers",
+    "vite-plus": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "oxfmt": {
+      "optional": true
+    },
+    "oxlint": {
+      "optional": true
+    },
+    "vite-plus": {
+      "optional": true
+    }
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  },
+  "packageManager": "pnpm@12.26.0"
+}
