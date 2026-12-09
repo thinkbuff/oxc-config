@@ -1,6 +1,6 @@
 {
   "name": "@thinkbuff/oxc-config",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Opinionated, composable Oxlint and Oxfmt configurations for Vite+ and standalone Oxc projects.",
   "homepage": "https://github.com/thinkbuff/oxc-config#readme",
   "bugs": {
