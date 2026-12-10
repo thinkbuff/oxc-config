@@ -5,6 +5,11 @@ import { isMethodCall, walkAst, walkContains } from '../shared/ast.ts';
 const TEST_CASE_MODIFIERS = new Set(['only', 'skip', 'fixme']);
 const DEFAULT_IGNORED_KEY_PREFIXES = ['__e2e_'];
 
+export type NoInitScriptStorageWithReloadOptions = {
+  ignoreKeys?: string[];
+  ignoreKeyPrefixes?: string[];
+};
+
 type InitScriptStorageOptions = {
   ignoreKeys: Set<string>;
   ignoreKeyPrefixes: string[];

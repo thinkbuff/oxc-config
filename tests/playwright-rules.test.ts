@@ -1,106 +1,18 @@
 import { describe, expect, it } from 'vite-plus/test';
 
+import { createLintConfig } from '../src/lint.ts';
+import type { PlaywrightPresetOptions } from '../src/lint/types.ts';
 import playwrightPlugin from '../src/plugins/playwright.ts';
+import { createOxcWorkspace } from './helpers/oxc-runner.ts';
 
-type AnyNode = Record<string, unknown> & { type: string; parent?: AnyNode };
-
-function runPlaywrightRule(
-  ruleName: keyof typeof playwrightPlugin.rules,
-  ast: AnyNode,
-  options: unknown[] = [],
-): string[] {
-  const messages: string[] = [];
-  const rule = playwrightPlugin.rules[ruleName] as unknown as {
-    createOnce: (ctx: {
-      options: unknown[];
-      report: (entry: { message: string }) => void;
-    }) => Record<string, (node: AnyNode) => void>;
-  };
-
-  const visitors = rule.createOnce({
-    options,
-    report(entry) {
-      messages.push(entry.message);
+function createPlaywrightConfig(playwright: boolean | PlaywrightPresetOptions = true) {
+  return createLintConfig({
+    playwright,
+    options: {
+      typeAware: false,
+      typeCheck: false,
     },
   });
-
-  function visit(node: unknown): void {
-    if (!node || typeof node !== 'object') {
-      return;
-    }
-
-    if (Array.isArray(node)) {
-      for (const item of node) {
-        visit(item);
-      }
-
-      return;
-    }
-
-    const current = node as AnyNode;
-
-    if (typeof current.type === 'string') {
-      visitors[current.type]?.(current);
-
-      for (const value of Object.values(current)) {
-        visit(value);
-      }
-    }
-  }
-
-  visit(ast);
-
-  return messages;
-}
-
-function memberCall(objName: string, methodName: string, args: AnyNode[] = []): AnyNode {
-  return {
-    type: 'CallExpression',
-    callee: {
-      type: 'MemberExpression',
-      computed: false,
-      object: { type: 'Identifier', name: objName },
-      property: { type: 'Identifier', name: methodName },
-    },
-    arguments: args,
-  };
-}
-
-function addInitScriptSetItem(keyExpr: AnyNode): AnyNode {
-  return memberCall('page', 'addInitScript', [
-    {
-      type: 'ArrowFunctionExpression',
-      params: [],
-      body: {
-        type: 'BlockStatement',
-        body: [
-          {
-            type: 'ExpressionStatement',
-            expression: memberCall('localStorage', 'setItem', [keyExpr, { type: 'Literal', value: '{}' }]),
-          },
-        ],
-      },
-    },
-  ]);
-}
-
-function testBlock(statements: AnyNode[]): AnyNode {
-  return {
-    type: 'ExpressionStatement',
-    expression: {
-      type: 'CallExpression',
-      callee: { type: 'Identifier', name: 'test' },
-      arguments: [
-        { type: 'Literal', value: 'case' },
-        {
-          type: 'ArrowFunctionExpression',
-          async: true,
-          params: [],
-          body: { type: 'BlockStatement', body: statements },
-        },
-      ],
-    },
-  };
 }
 
 describe('thinkbuff/playwright custom rules', () => {
@@ -112,142 +24,175 @@ describe('thinkbuff/playwright custom rules', () => {
   });
 
   describe('exact-numeric-locators', () => {
-    it('flags digit-ending locator names without exact: true', () => {
-      const badAst: AnyNode = {
-        type: 'Program',
-        body: [
-          memberCall('page', 'getByRole', [
-            { type: 'Literal', value: 'button' },
-            {
-              type: 'ObjectExpression',
-              properties: [
-                {
-                  type: 'Property',
-                  kind: 'init',
-                  method: false,
-                  key: { type: 'Identifier', name: 'name' },
-                  value: { type: 'Literal', value: 'Select row 1' },
-                },
-              ],
-            },
-          ]),
-        ],
-      };
+    it('flags digit-ending locator names without exact: true and allows exact: true or non-numeric names', () => {
+      const ws = createOxcWorkspace('oxc-pw-locators-');
 
-      const okAst: AnyNode = {
-        type: 'Program',
-        body: [
-          memberCall('page', 'getByRole', [
-            { type: 'Literal', value: 'button' },
-            {
-              type: 'ObjectExpression',
-              properties: [
-                {
-                  type: 'Property',
-                  kind: 'init',
-                  method: false,
-                  key: { type: 'Identifier', name: 'name' },
-                  value: { type: 'Literal', value: 'Select row 1' },
-                },
-                {
-                  type: 'Property',
-                  kind: 'init',
-                  method: false,
-                  key: { type: 'Identifier', name: 'exact' },
-                  value: { type: 'Literal', value: true },
-                },
-              ],
-            },
-          ]),
-        ],
-      };
+      ws.write(
+        'e2e/locators.e2e.ts',
+        [
+          'declare const page: {',
+          '  getByRole: (role: string, opts?: Record<string, unknown>) => unknown;',
+          '  getByText: (text: string | RegExp, opts?: { exact?: boolean }) => unknown;',
+          '  locator: (selector: string, opts?: Record<string, unknown>) => unknown;',
+          '};',
+          '',
+          "export const bad1 = page.getByRole('button', { name: 'Select row 1' });",
+          "export const bad2 = page.locator('tr', { name: 'Item 42' });",
+          "export const bad3 = page.getByText('Row 1');",
+          "export const ok1 = page.getByRole('button', { name: 'Select row 1', exact: true });",
+          "export const ok2 = page.getByRole('button', { name: 'Save changes' });",
+          "export const ok3 = page.getByText('Row 1', { exact: true });",
+          "export const ok4 = page.getByText('Save changes');",
+          '',
+        ].join('\n'),
+      );
 
-      expect(runPlaywrightRule('exact-numeric-locators', badAst)).toHaveLength(1);
-      expect(runPlaywrightRule('exact-numeric-locators', okAst)).toEqual([]);
+      const diagnostics = ws
+        .lint(createPlaywrightConfig(), 'e2e/locators.e2e.ts')
+        .filter((item) => item.code === 'thinkbuff(exact-numeric-locators)');
+
+      expect(diagnostics).toHaveLength(3);
     });
   });
 
   describe('no-init-script-storage-with-reload', () => {
-    it('flags arbitrary localStorage keys inside addInitScript with reload or multiple goto', () => {
-      const ast: AnyNode = {
-        type: 'Program',
-        body: [
-          testBlock([
-            {
-              type: 'ExpressionStatement',
-              expression: addInitScriptSetItem({ type: 'Literal', value: 'any-persisted-key' }),
-            },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'goto', [{ type: 'Literal', value: '/' }]) },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'reload') },
-          ]),
-        ],
-      };
+    it('flags mutable localStorage seeding via addInitScript (direct or file-local helper) on reload or multi-goto', () => {
+      const ws = createOxcWorkspace('oxc-pw-storage-');
 
-      expect(runPlaywrightRule('no-init-script-storage-with-reload', ast)).toHaveLength(1);
-    });
-
-    it('flags file-local helper wrapping addInitScript with multiple goto navigations', () => {
-      const ast: AnyNode = {
-        type: 'Program',
-        body: [
-          {
-            type: 'FunctionDeclaration',
-            id: { type: 'Identifier', name: 'seedState' },
-            params: [],
-            body: {
-              type: 'BlockStatement',
-              body: [
-                {
-                  type: 'ExpressionStatement',
-                  expression: addInitScriptSetItem({ type: 'Literal', value: 'user-state' }),
-                },
-              ],
-            },
-          },
-          testBlock([
-            {
-              type: 'ExpressionStatement',
-              expression: { type: 'CallExpression', callee: { type: 'Identifier', name: 'seedState' }, arguments: [] },
-            },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'goto', [{ type: 'Literal', value: '/' }]) },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'goto', [{ type: 'Literal', value: '/' }]) },
-          ]),
-        ],
-      };
-
-      expect(runPlaywrightRule('no-init-script-storage-with-reload', ast)).toHaveLength(1);
-    });
-
-    it('allows __e2e_ prefix by default, configured ignoreKeys, and single-navigation addInitScript', () => {
-      const ast: AnyNode = {
-        type: 'Program',
-        body: [
-          testBlock([
-            {
-              type: 'ExpressionStatement',
-              expression: addInitScriptSetItem({ type: 'Literal', value: '__e2e_fault_mode' }),
-            },
-            {
-              type: 'ExpressionStatement',
-              expression: addInitScriptSetItem({ type: 'Literal', value: 'feature-flag' }),
-            },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'goto', [{ type: 'Literal', value: '/' }]) },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'reload') },
-          ]),
-          testBlock([
-            {
-              type: 'ExpressionStatement',
-              expression: addInitScriptSetItem({ type: 'Literal', value: 'single-nav-key' }),
-            },
-            { type: 'ExpressionStatement', expression: memberCall('page', 'goto', [{ type: 'Literal', value: '/' }]) },
-          ]),
-        ],
-      };
-
-      expect(runPlaywrightRule('no-init-script-storage-with-reload', ast)).toHaveLength(1);
-      expect(runPlaywrightRule('no-init-script-storage-with-reload', ast, [{ ignoreKeys: ['feature-flag'] }])).toEqual(
-        [],
+      ws.write(
+        'e2e/storage.e2e.ts',
+        [
+          'declare const test: (name: string, fn: () => Promise<void>) => void;',
+          'declare const page: {',
+          '  addInitScript: (fn: () => void) => Promise<void>;',
+          '  goto: (url: string) => Promise<void>;',
+          '  reload: () => Promise<void>;',
+          '};',
+          '',
+          'async function seedState() {',
+          '  await page.addInitScript(() => {',
+          "    localStorage.setItem('user-state', '{}');",
+          '  });',
+          '}',
+          '',
+          "test('reloads after direct seed', async () => {",
+          '  await page.addInitScript(() => {',
+          "    window.localStorage.setItem('any-persisted-key', '{}');",
+          '  });',
+          "  await page.goto('/');",
+          '  await page.reload();',
+          '});',
+          '',
+          "test('navigates twice after helper seed', async () => {",
+          '  await seedState();',
+          "  await page.goto('/');",
+          "  await page.goto('/settings');",
+          '});',
+          '',
+        ].join('\n'),
       );
+
+      const diagnostics = ws
+        .lint(createPlaywrightConfig(), 'e2e/storage.e2e.ts')
+        .filter((item) => item.code === 'thinkbuff(no-init-script-storage-with-reload)');
+
+      expect(diagnostics).toHaveLength(2);
+    });
+
+    it('allows __e2e_ prefix by default, configured ignoreStorageKeys/Prefixes, and single navigation', () => {
+      const ws = createOxcWorkspace('oxc-pw-storage-allow-');
+
+      ws.write(
+        'e2e/allow.e2e.ts',
+        [
+          'declare const test: (name: string, fn: () => Promise<void>) => void;',
+          'declare const page: {',
+          '  addInitScript: (fn: () => void) => Promise<void>;',
+          '  goto: (url: string) => Promise<void>;',
+          '  reload: () => Promise<void>;',
+          '};',
+          '',
+          "test('reload with exempt and custom keys', async () => {",
+          '  await page.addInitScript(() => {',
+          "    localStorage.setItem('__e2e_fault_mode', '1');",
+          '  });',
+          '  await page.addInitScript(() => {',
+          "    localStorage.setItem('feature-flag', '1');",
+          '  });',
+          '  await page.addInitScript(() => {',
+          "    localStorage.setItem('test_seed_flag', '1');",
+          '  });',
+          "  await page.goto('/');",
+          '  await page.reload();',
+          '});',
+          '',
+          "test('single navigation', async () => {",
+          '  await page.addInitScript(() => {',
+          "    localStorage.setItem('single-nav-key', '{}');",
+          '  });',
+          "  await page.goto('/');",
+          '});',
+          '',
+        ].join('\n'),
+      );
+
+      const defaultDiagnostics = ws
+        .lint(createPlaywrightConfig(), 'e2e/allow.e2e.ts')
+        .filter((item) => item.code === 'thinkbuff(no-init-script-storage-with-reload)');
+
+      expect(defaultDiagnostics).toHaveLength(2);
+
+      const configuredDiagnostics = ws
+        .lint(
+          createPlaywrightConfig({
+            ignoreStorageKeys: ['feature-flag'],
+            ignoreStorageKeyPrefixes: ['__e2e_', 'test_seed_'],
+          }),
+          'e2e/allow.e2e.ts',
+        )
+        .filter((item) => item.code === 'thinkbuff(no-init-script-storage-with-reload)');
+
+      expect(configuredDiagnostics).toEqual([]);
+    });
+
+    it('resets file-local helper tracking across files when createOnce is reused', () => {
+      const ws = createOxcWorkspace('oxc-pw-storage-multifile-');
+
+      ws.write(
+        'e2e/a.e2e.ts',
+        [
+          'declare const page: { addInitScript: (fn: () => void) => Promise<void> };',
+          'export async function seedState() {',
+          '  await page.addInitScript(() => {',
+          "    localStorage.setItem('persisted', '{}');",
+          '  });',
+          '}',
+          '',
+        ].join('\n'),
+      );
+
+      ws.write(
+        'e2e/b.e2e.ts',
+        [
+          'declare const test: (name: string, fn: () => Promise<void>) => void;',
+          'declare const page: { goto: (url: string) => Promise<void>; reload: () => Promise<void> };',
+          'async function seedState() {',
+          '  return true;',
+          '}',
+          "test('unrelated helper name', async () => {",
+          '  await seedState();',
+          "  await page.goto('/');",
+          '  await page.reload();',
+          '});',
+          '',
+        ].join('\n'),
+      );
+
+      const diagnostics = ws
+        .lint(createPlaywrightConfig(), ['e2e/a.e2e.ts', 'e2e/b.e2e.ts'])
+        .filter((item) => item.code === 'thinkbuff(no-init-script-storage-with-reload)');
+
+      expect(diagnostics).toEqual([]);
     });
   });
 });

@@ -1,94 +1,17 @@
 import { describe, expect, it } from 'vite-plus/test';
 
+import { createLintConfig } from '../src/lint.ts';
 import corePlugin from '../src/plugins/core.ts';
+import { createOxcWorkspace } from './helpers/oxc-runner.ts';
 
-type AnyNode = Record<string, unknown> & { type: string; parent?: AnyNode };
-
-function attachParents(node: unknown, parent?: AnyNode): void {
-  if (!node || typeof node !== 'object') {
-    return;
-  }
-
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      attachParents(item, parent);
-    }
-
-    return;
-  }
-
-  const ast = node as AnyNode;
-
-  if (typeof ast.type === 'string') {
-    if (parent) {
-      ast.parent = parent;
-    }
-
-    for (const [key, value] of Object.entries(ast)) {
-      if (key === 'parent') {
-        continue;
-      }
-
-      attachParents(value, ast);
-    }
-  }
-}
-
-function runCoreRule(
-  ruleName: keyof typeof corePlugin.rules,
-  ast: AnyNode,
-  options: unknown[] = [],
-  filename = 'src/example.ts',
-): string[] {
-  attachParents(ast);
-  const messages: string[] = [];
-  const rule = corePlugin.rules[ruleName] as unknown as {
-    createOnce: (ctx: {
-      filename: string;
-      options: unknown[];
-      report: (entry: { message: string }) => void;
-    }) => Record<string, (node: AnyNode) => void>;
-  };
-
-  const visitors = rule.createOnce({
-    filename,
-    options,
-    report(entry) {
-      messages.push(entry.message);
+function createCoreLintConfig() {
+  return createLintConfig({
+    strict: true,
+    options: {
+      typeAware: false,
+      typeCheck: false,
     },
   });
-
-  function visit(node: unknown): void {
-    if (!node || typeof node !== 'object') {
-      return;
-    }
-
-    if (Array.isArray(node)) {
-      for (const item of node) {
-        visit(item);
-      }
-
-      return;
-    }
-
-    const current = node as AnyNode;
-
-    if (typeof current.type === 'string') {
-      visitors[current.type]?.(current);
-
-      for (const [key, value] of Object.entries(current)) {
-        if (key === 'parent') {
-          continue;
-        }
-
-        visit(value);
-      }
-    }
-  }
-
-  visit(ast);
-
-  return messages;
 }
 
 describe('thinkbuff/core custom rules', () => {
@@ -100,129 +23,171 @@ describe('thinkbuff/core custom rules', () => {
   });
 
   describe('no-dynamic-query-selector', () => {
-    it('flags unescaped interpolation and allows CSS.escape()', () => {
-      const badAst: AnyNode = {
-        type: 'Program',
-        body: [
-          {
-            type: 'CallExpression',
-            callee: {
-              type: 'MemberExpression',
-              computed: false,
-              object: { type: 'Identifier', name: 'document' },
-              property: { type: 'Identifier', name: 'querySelector' },
-            },
-            arguments: [
-              {
-                type: 'TemplateLiteral',
-                expressions: [{ type: 'Identifier', name: 'id' }],
-                quasis: [
-                  { type: 'TemplateElement', value: { raw: '#', cooked: '#' } },
-                  { type: 'TemplateElement', value: { raw: '', cooked: '' } },
-                ],
-              },
-            ],
-          },
-        ],
-      };
+    it('flags unescaped interpolation and concatenation while allowing CSS.escape() and static selectors', () => {
+      const ws = createOxcWorkspace('oxc-core-qs-');
 
-      const okAst: AnyNode = {
-        type: 'Program',
-        body: [
-          {
-            type: 'CallExpression',
-            callee: {
-              type: 'MemberExpression',
-              computed: false,
-              object: { type: 'Identifier', name: 'document' },
-              property: { type: 'Identifier', name: 'querySelector' },
-            },
-            arguments: [
-              {
-                type: 'TemplateLiteral',
-                expressions: [
-                  {
-                    type: 'CallExpression',
-                    callee: {
-                      type: 'MemberExpression',
-                      computed: false,
-                      object: { type: 'Identifier', name: 'CSS' },
-                      property: { type: 'Identifier', name: 'escape' },
-                    },
-                    arguments: [{ type: 'Identifier', name: 'id' }],
-                  },
-                ],
-                quasis: [
-                  { type: 'TemplateElement', value: { raw: '#', cooked: '#' } },
-                  { type: 'TemplateElement', value: { raw: '', cooked: '' } },
-                ],
-              },
-            ],
-          },
-        ],
-      };
+      ws.write(
+        'bad.ts',
+        [
+          'export function findBad(el: ParentNode, id: string, cls: string) {',
+          '  const first = document.querySelector(`#${id}`);',
+          "  const list = el.querySelectorAll('.' + cls);",
+          '',
+          '  return [first, list];',
+          '}',
+          '',
+        ].join('\n'),
+      );
 
-      expect(runCoreRule('no-dynamic-query-selector', badAst)).toHaveLength(1);
-      expect(runCoreRule('no-dynamic-query-selector', okAst)).toEqual([]);
+      ws.write(
+        'ok.ts',
+        [
+          'export function findSafe(el: ParentNode, id: string, cls: string) {',
+          '  const a = document.querySelector(`#${CSS.escape(id)}`);',
+          "  const b = el.querySelectorAll('.' + CSS.escape(cls));",
+          '  const c = document.querySelector(\'[data-role="panel"]\');',
+          '',
+          '  return [a, b, c];',
+          '}',
+          '',
+        ].join('\n'),
+      );
+
+      const bad = ws
+        .lint(createCoreLintConfig(), 'bad.ts')
+        .filter((item) => item.code === 'thinkbuff(no-dynamic-query-selector)');
+      const ok = ws
+        .lint(createCoreLintConfig(), 'ok.ts')
+        .filter((item) => item.code === 'thinkbuff(no-dynamic-query-selector)');
+
+      expect(bad).toHaveLength(2);
+      expect(ok).toEqual([]);
     });
   });
 
   describe('padding-line-between-statements', () => {
-    it('requires a blank line before return and after if blocks and offers whitespace fix', () => {
-      const code = 'function run(flag: boolean) {\n  if (flag) {\n    return 1;\n  }\n  const x = 2;\n  return x;\n}';
-      const ifStmt: AnyNode = {
-        type: 'IfStatement',
-        range: [30, 59],
-        consequent: { type: 'BlockStatement', range: [40, 59], body: [] },
-      };
-      const constStmt: AnyNode = {
-        type: 'VariableDeclaration',
-        range: [62, 74],
-      };
-      const returnStmt: AnyNode = {
-        type: 'ReturnStatement',
-        range: [77, 86],
-      };
-      const fnBody: AnyNode = {
-        type: 'BlockStatement',
-        range: [26, 88],
-        body: [ifStmt, constStmt, returnStmt],
-      };
+    it('flags missing blank lines, ignores switch-case returns, and autofixes cleanly', () => {
+      const ws = createOxcWorkspace('oxc-core-padding-');
 
-      attachParents(fnBody);
+      ws.write(
+        'bad.ts',
+        [
+          'export function run(flag: boolean, mode: number) {',
+          '  if (flag) {',
+          '    return 1;',
+          '  }',
+          '  const x = 2;',
+          '  for (let i = 0; i < mode; i += 1) {',
+          '    if (i > 10) {',
+          '      break;',
+          '    }',
+          '  }',
+          '  const y = x + mode;',
+          '  switch (mode) {',
+          '    case 1:',
+          '      return y;',
+          '    default:',
+          '      break;',
+          '  }',
+          '  const z = y + 1;',
+          '  return z;',
+          '}',
+          '',
+        ].join('\n'),
+      );
 
-      const reports: Array<{ message: string; fixed?: unknown }> = [];
-      const rule = corePlugin.rules['padding-line-between-statements'] as unknown as {
-        create: (ctx: {
-          sourceCode: { text: string; getTokenBefore: (node: AnyNode) => { range: [number, number] } };
-          report: (entry: {
-            message: string;
-            fix?: (fixer: { insertTextAfter: (t: unknown, s: string) => unknown }) => unknown;
-          }) => void;
-        }) => Record<string, (node: AnyNode) => void>;
-      };
+      const beforeFix = ws
+        .lint(createCoreLintConfig(), 'bad.ts')
+        .filter((item) => item.code === 'thinkbuff(padding-line-between-statements)');
 
-      const visitors = rule.create({
-        sourceCode: {
-          text: code,
-          getTokenBefore: () => ({ range: [0, 1] }),
-        },
-        report(entry) {
-          reports.push({
-            message: entry.message,
-            fixed: entry.fix?.({ insertTextAfter: (_token, text) => text }),
-          });
-        },
-      });
+      expect(beforeFix).toHaveLength(4);
+      expect(beforeFix.map((item) => item.message)).toEqual([
+        'Expected a blank line after IfStatement.',
+        'Expected a blank line after ForStatement.',
+        'Expected a blank line after SwitchStatement.',
+        'Expected a blank line before return statement.',
+      ]);
 
-      visitors['IfStatement:exit']?.(ifStmt);
-      visitors.ReturnStatement?.(returnStmt);
+      ws.lint(createCoreLintConfig(), 'bad.ts', { fix: true });
 
-      expect(reports).toHaveLength(2);
-      expect(reports[0]?.message).toContain('IfStatement');
-      expect(reports[0]?.fixed).toBe('\n');
-      expect(reports[1]?.message).toContain('return statement');
-      expect(reports[1]?.fixed).toBe('\n');
+      const afterFix = ws
+        .lint(createCoreLintConfig(), 'bad.ts')
+        .filter((item) => item.code === 'thinkbuff(padding-line-between-statements)');
+
+      expect(afterFix).toEqual([]);
+      expect(ws.read('bad.ts')).toBe(
+        [
+          'export function run(flag: boolean, mode: number) {',
+          '  if (flag) {',
+          '    return 1;',
+          '  }',
+          '',
+          '  const x = 2;',
+          '  for (let i = 0; i < mode; i += 1) {',
+          '    if (i > 10) {',
+          '      break;',
+          '    }',
+          '  }',
+          '',
+          '  const y = x + mode;',
+          '  switch (mode) {',
+          '    case 1:',
+          '      return y;',
+          '    default:',
+          '      break;',
+          '  }',
+          '',
+          '  const z = y + 1;',
+          '',
+          '  return z;',
+          '}',
+          '',
+        ].join('\n'),
+      );
+    });
+
+    it('reports and inserts only a single blank line when a control-flow block is followed directly by return', () => {
+      const ws = createOxcWorkspace('oxc-core-padding-if-return-');
+
+      ws.write(
+        'if-return.ts',
+        ['export function pick(flag: boolean) {', '  if (flag) {', '    return 1;', '  }', '  return 2;', '}', ''].join(
+          '\n',
+        ),
+      );
+
+      const diagnostics = ws
+        .lint(createCoreLintConfig(), 'if-return.ts')
+        .filter((item) => item.code === 'thinkbuff(padding-line-between-statements)');
+
+      expect(diagnostics).toHaveLength(1);
+
+      ws.lint(createCoreLintConfig(), 'if-return.ts', { fix: true });
+
+      expect(ws.read('if-return.ts')).toBe(
+        [
+          'export function pick(flag: boolean) {',
+          '  if (flag) {',
+          '    return 1;',
+          '  }',
+          '',
+          '  return 2;',
+          '}',
+          '',
+        ].join('\n'),
+      );
+    });
+
+    it('preserves CRLF line endings when autofixing', () => {
+      const ws = createOxcWorkspace('oxc-core-padding-crlf-');
+
+      ws.write('crlf.ts', ['export function compute() {', '  const x = 1;', '  return x;', '}', ''].join('\r\n'));
+
+      ws.lint(createCoreLintConfig(), 'crlf.ts', { fix: true });
+
+      expect(ws.read('crlf.ts')).toBe(
+        ['export function compute() {', '  const x = 1;', '', '  return x;', '}', ''].join('\r\n'),
+      );
     });
   });
 });

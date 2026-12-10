@@ -1,5 +1,10 @@
 import type { OxlintConfig } from 'oxlint';
 
+import type { BannedWordingTerm, NoBannedWordingRuleOptions, NoCommentsRuleOptions } from '../plugins/comments.ts';
+import type { ZustandStoreRuleOptions } from '../plugins/zustand.ts';
+
+export type { BannedWordingTerm, NoBannedWordingRuleOptions, NoCommentsRuleOptions };
+
 export type LintConfig = OxlintConfig;
 
 export type LintOverride = NonNullable<OxlintConfig['overrides']>[number];
@@ -33,9 +38,8 @@ export type ReactPresetOptions = {
   rules?: LintRules;
 };
 
-export type ZustandPresetOptions = {
+export type ZustandPresetOptions = ZustandStoreRuleOptions & {
   files?: string[];
-  storeNamePattern?: string;
   rules?: LintRules;
 };
 
@@ -56,27 +60,6 @@ export type PlaywrightPresetOptions = {
   rules?: LintRules;
 };
 
-export type NoCommentsRuleOptions = {
-  rootDir?: string;
-  baselinePath?: string;
-  auditEnvKey?: string;
-  allowTestFiles?: boolean;
-  exemptPatterns?: string[];
-};
-
-export type BannedWordingTerm = {
-  term: string;
-  replacement: string;
-};
-
-export type NoBannedWordingRuleOptions = {
-  rootDir?: string;
-  termsPath?: string;
-  terms?: BannedWordingTerm[];
-  baselinePath?: string;
-  auditEnvKey?: string;
-};
-
 export type CommentsPresetOptions = {
   files?: string[];
   noComments?: boolean | NoCommentsRuleOptions;
@@ -84,7 +67,7 @@ export type CommentsPresetOptions = {
   rules?: LintRules;
 };
 
-export type CreateLintConfigOptions = LintConfig & {
+export type LintPresetToggleOptions = {
   vitePlus?: boolean;
   base?: BaseLintOptions;
   strict?: boolean | StrictPresetOptions;
@@ -96,3 +79,5 @@ export type CreateLintConfigOptions = LintConfig & {
   comments?: boolean | CommentsPresetOptions;
   disablePlugins?: LintPluginName[];
 };
+
+export type CreateLintConfigOptions = LintConfig & LintPresetToggleOptions;

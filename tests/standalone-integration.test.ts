@@ -1,67 +1,14 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it } from 'vite-plus/test';
 
 import { createFormatConfig, createLintConfig, createOxcConfig } from '../src/index.ts';
-
-const REPO_ROOT = path.resolve(import.meta.dirname, '..');
-const OXLINT_ENTRY = path.join(REPO_ROOT, 'node_modules/oxlint/bin/oxlint');
-const OXFMT_ENTRY = path.join(REPO_ROOT, 'node_modules/oxfmt/bin/oxfmt');
-const tempDirs: string[] = [];
-
-function createTempDir(prefix: string): string {
-  const dir = mkdtempSync(path.join(tmpdir(), prefix));
-  tempDirs.push(dir);
-
-  return dir;
-}
-
-function buildStandaloneEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('VP_')) {
-      env[key] = value;
-    }
-  }
-
-  return env;
-}
-
-function parseOxlintJson(stdout: string, stderr: string, status: number | null): Array<{ code: string }> {
-  try {
-    const parsed = JSON.parse(stdout) as {
-      diagnostics?: Array<{ code: string }>;
-    };
-
-    return parsed.diagnostics ?? [];
-  } catch (error) {
-    throw new Error(
-      `oxlint JSON parse failed (status=${String(status)}): ${String(error)}\nSTDOUT: ${stdout}\nSTDERR: ${stderr}`,
-      { cause: error },
-    );
-  }
-}
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-
-    if (dir) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-});
+import { REPO_ROOT, createOxcWorkspace } from './helpers/oxc-runner.ts';
 
 describe('standalone oxlint & oxfmt integration', () => {
   it('runs standalone oxlint with createLintConfig and honors consumer top-level rule overrides', () => {
-    const dir = createTempDir('oxc-standalone-lint-');
-    const configPath = path.join(dir, 'oxlint.config.mjs');
-    const sourcePath = path.join(dir, 'demo.tsx');
-
+    const ws = createOxcWorkspace('oxc-standalone-lint-');
     const lintConfig = createLintConfig({
       strict: true,
       zustand: true,
@@ -75,9 +22,8 @@ describe('standalone oxlint & oxfmt integration', () => {
       },
     });
 
-    writeFileSync(configPath, `export default ${JSON.stringify(lintConfig, null, 2)};\n`, 'utf8');
-    writeFileSync(
-      sourcePath,
+    ws.write(
+      'demo.tsx',
       [
         'export const enum BadEnum { A = 1 }',
         'export function MyView() {',
@@ -88,20 +34,9 @@ describe('standalone oxlint & oxfmt integration', () => {
         '  return a;',
         '};',
       ].join('\n'),
-      'utf8',
     );
 
-    const result = spawnSync(process.execPath, [OXLINT_ENTRY, '--config', configPath, '--format', 'json', sourcePath], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: buildStandaloneEnv(),
-    });
-
-    if (result.error) {
-      throw result.error;
-    }
-
-    const diagnostics = parseOxlintJson(result.stdout, result.stderr, result.status);
+    const diagnostics = ws.lint(lintConfig, 'demo.tsx');
     const codes = new Set(diagnostics.map((item) => item.code));
 
     expect(codes.has('oxc(no-const-enum)')).toBe(true);
@@ -111,15 +46,10 @@ describe('standalone oxlint & oxfmt integration', () => {
   });
 
   it('runs standalone oxfmt with default createFormatConfig (no workspaceScopes)', () => {
-    const dir = createTempDir('oxc-standalone-fmt-default-');
-    const configPath = path.join(dir, 'oxfmt.config.mjs');
-    const sourcePath = path.join(dir, 'sample.ts');
+    const ws = createOxcWorkspace('oxc-standalone-fmt-default-');
 
-    const fmtConfig = createFormatConfig();
-
-    writeFileSync(configPath, `export default ${JSON.stringify(fmtConfig, null, 2)};\n`, 'utf8');
-    writeFileSync(
-      sourcePath,
+    ws.write(
+      'sample.ts',
       [
         'import { local } from "./local.ts";',
         'import { z } from "zod";',
@@ -127,24 +57,11 @@ describe('standalone oxlint & oxfmt integration', () => {
         '',
         'export const value = path.join(String(z), local)',
       ].join('\n'),
-      'utf8',
     );
 
-    const result = spawnSync(process.execPath, [OXFMT_ENTRY, '--config', configPath, sourcePath], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: buildStandaloneEnv(),
-    });
+    ws.format(createFormatConfig(), 'sample.ts');
 
-    if (result.error) {
-      throw result.error;
-    }
-
-    expect(result.status, `STDERR: ${result.stderr}\nSTDOUT: ${result.stdout}`).toBe(0);
-
-    const formatted = readFileSync(sourcePath, 'utf8');
-
-    expect(formatted).toBe(
+    expect(ws.read('sample.ts')).toBe(
       [
         "import path from 'node:path';",
         '',
@@ -159,10 +76,7 @@ describe('standalone oxlint & oxfmt integration', () => {
   });
 
   it('runs standalone oxfmt on createOxcConfig({ format }) output without unknown option errors', () => {
-    const dir = createTempDir('oxc-standalone-fmt-');
-    const configPath = path.join(dir, 'oxfmt.config.mjs');
-    const sourcePath = path.join(dir, 'sample.ts');
-
+    const ws = createOxcWorkspace('oxc-standalone-fmt-');
     const { fmt } = createOxcConfig({
       format: {
         presets: ['jsdoc'],
@@ -170,9 +84,8 @@ describe('standalone oxlint & oxfmt integration', () => {
       },
     });
 
-    writeFileSync(configPath, `export default ${JSON.stringify(fmt, null, 2)};\n`, 'utf8');
-    writeFileSync(
-      sourcePath,
+    ws.write(
+      'sample.ts',
       [
         'import { local } from "./local.ts";',
         'import { pkg } from "@demo/core";',
@@ -181,24 +94,11 @@ describe('standalone oxlint & oxfmt integration', () => {
         '',
         'export const value = path.join(pkg, String(z), local)',
       ].join('\n'),
-      'utf8',
     );
 
-    const result = spawnSync(process.execPath, [OXFMT_ENTRY, '--config', configPath, sourcePath], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: buildStandaloneEnv(),
-    });
+    ws.format(fmt, 'sample.ts');
 
-    if (result.error) {
-      throw result.error;
-    }
-
-    expect(result.status, `STDERR: ${result.stderr}\nSTDOUT: ${result.stdout}`).toBe(0);
-
-    const formatted = readFileSync(sourcePath, 'utf8');
-
-    expect(formatted).toBe(
+    expect(ws.read('sample.ts')).toBe(
       [
         "import path from 'node:path';",
         '',
@@ -238,33 +138,19 @@ describe('standalone oxlint & oxfmt integration', () => {
 
     expect(thinkbuffPlugin?.specifier).toBe(path.join(REPO_ROOT, 'dist/plugins.mjs'));
 
-    const dir = createTempDir('oxc-built-lint-');
-    const configPath = path.join(dir, 'oxlint.config.mjs');
-    const sourcePath = path.join(dir, 'demo.ts');
+    const ws = createOxcWorkspace('oxc-built-lint-');
 
-    writeFileSync(configPath, `export default ${JSON.stringify(builtConfig, null, 2)};\n`, 'utf8');
-    writeFileSync(
-      sourcePath,
+    ws.write(
+      'demo.ts',
       [
         'export const enum BuiltBadEnum { A = 1 }',
         'export function pick(id: string) {',
         '  return document.querySelector(`#${id}`);',
         '}',
       ].join('\n'),
-      'utf8',
     );
 
-    const result = spawnSync(process.execPath, [OXLINT_ENTRY, '--config', configPath, '--format', 'json', sourcePath], {
-      cwd: dir,
-      encoding: 'utf8',
-      env: buildStandaloneEnv(),
-    });
-
-    if (result.error) {
-      throw result.error;
-    }
-
-    const diagnostics = parseOxlintJson(result.stdout, result.stderr, result.status);
+    const diagnostics = ws.lint(builtConfig, 'demo.ts');
     const codes = new Set(diagnostics.map((item) => item.code));
 
     expect(codes.has('oxc(no-const-enum)')).toBe(true);

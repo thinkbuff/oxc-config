@@ -44,6 +44,20 @@ export function walkContains(node: unknown, matcher: (candidate: ESTree.Node) =>
   return walkAst(node, (candidate) => (matcher(candidate) ? true : undefined));
 }
 
+export function findEnclosingFunction(node: ESTree.Node): ESTree.Node | null {
+  let cursor = (node as NodeWithParent).parent;
+
+  while (cursor) {
+    if (FUNCTION_TYPES.has(cursor.type)) {
+      return cursor;
+    }
+
+    cursor = (cursor as NodeWithParent).parent;
+  }
+
+  return null;
+}
+
 export function isMethodCall(node: ESTree.Node, name: string): node is ESTree.CallExpression {
   return (
     node.type === 'CallExpression' &&

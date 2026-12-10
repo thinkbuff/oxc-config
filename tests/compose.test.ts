@@ -262,6 +262,26 @@ describe('config composers', () => {
     ]);
   });
 
+  it('preserves categories and extends in mergeLintConfig and applies disablePlugins to overrides', () => {
+    const sharedPreset = { rules: { 'no-console': 'warn' as const } };
+    const lint = createLintConfig({
+      testing: true,
+      react: { files: ['src/web/**'] },
+      categories: { correctness: 'error', suspicious: 'warn' },
+      extends: [sharedPreset],
+      disablePlugins: ['vitest', 'jsx-a11y'],
+    });
+
+    expect(lint.categories).toEqual({ correctness: 'error', suspicious: 'warn' });
+    expect(lint.extends).toEqual([sharedPreset]);
+
+    const reactOverride = lint.overrides?.find((item) => item.files?.includes('src/web/**'));
+    const testOverride = lint.overrides?.find((item) => item.files?.includes('**/*.{test,spec}.{ts,tsx}'));
+
+    expect(reactOverride?.plugins).toEqual(['react']);
+    expect(testOverride?.plugins).toEqual([]);
+  });
+
   it('is structurally assignable to oxfmt and oxlint config types', () => {
     const fmt = createFormatConfig();
     const lint = createLintConfig({ strict: true, react: true, zustand: true, testing: true, playwright: true });

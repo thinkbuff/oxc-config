@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import { type Comment, type Context, type Node, type SourceCode, defineRule } from '@oxlint/plugins';
 
+import { createMtimeJsonCache, evaluateRatchetLimit, resolveOptionPath, toRepoRelativePath } from './ratchet.ts';
+
 const DEFAULT_AUDIT_ENV_KEY = 'THINKBUFF_OXLINT_NO_COMMENTS_AUDIT';
 const AUDIT_MESSAGE_PREFIX = '__NO_COMMENTS_AUDIT__:';
 const AUDIT_LIST_MODE = 'list';
@@ -28,16 +30,16 @@ type AstNode = Node & {
   [key: string]: unknown;
 };
 
-export type CommentAuditKind = 'banned' | 'exported-jsdoc' | 'directive';
+type CommentAuditKind = 'banned' | 'exported-jsdoc' | 'directive';
 
-export type CommentAuditEntry = {
+type CommentAuditEntry = {
   kind: CommentAuditKind;
   startLine: number;
   endLine: number;
   preview: string;
 };
 
-export type NoCommentsOptions = {
+export type NoCommentsRuleOptions = {
   rootDir?: string;
   baselinePath?: string;
   auditEnvKey?: string;
@@ -50,49 +52,13 @@ type ClassifyOptions = {
   exemptRegexes?: readonly RegExp[];
 };
 
-const baselineCache = new Map<string, { mtimeMs: number; data: Readonly<Record<string, number>> }>();
+const getCachedNoCommentsBaseline = createMtimeJsonCache<Readonly<Record<string, number>>>();
 
-export function resolveOptionPath(targetPath: string, rootDir: string): string {
-  return path.isAbsolute(targetPath) ? targetPath : path.resolve(rootDir, targetPath);
-}
-
-export function loadNoCommentsBaseline(filePath: string): Readonly<Record<string, number>> {
-  const raw = readFileSync(filePath, 'utf8');
-
-  return JSON.parse(raw) as Record<string, number>;
-}
-
-function getCachedNoCommentsBaseline(filePath: string): Readonly<Record<string, number>> {
-  const { mtimeMs } = statSync(filePath);
-  const cached = baselineCache.get(filePath);
-
-  if (!cached || cached.mtimeMs !== mtimeMs) {
-    baselineCache.set(filePath, {
-      mtimeMs,
-      data: loadNoCommentsBaseline(filePath),
-    });
-  }
-
-  return baselineCache.get(filePath)?.data ?? {};
-}
-
-export function evaluateNoCommentsLimit(actualCount: number, allowedCount: number): 'ok' | 'exceeded' | 'below' {
-  if (actualCount > allowedCount) {
-    return 'exceeded';
-  }
-
-  if (actualCount < allowedCount) {
-    return 'below';
-  }
-
-  return 'ok';
-}
-
-export function isTestFilePath(relativePath: string): boolean {
+function isTestFilePath(relativePath: string): boolean {
   return TEST_FILE_PATTERN.test(relativePath);
 }
 
-export function isExemptDirectiveComment(
+function isExemptDirectiveComment(
   comment: Pick<Comment, 'type' | 'value'>,
   extraExemptRegexes: readonly RegExp[] = [],
 ): boolean {
@@ -416,11 +382,58 @@ function collectAmbientModuleJsDoc(sourceCode: SourceCode, stmt: AstNode, allowe
   }
 }
 
+function registerLocalDeclaration(localDeclarations: Map<string, AstNode[]>, name: string, node: AstNode): void {
+  const existing = localDeclarations.get(name);
+
+  if (existing) {
+    existing.push(node);
+  } else {
+    localDeclarations.set(name, [node]);
+  }
+}
+
+function indexTopLevelLocalDeclarations(statements: unknown[]): Map<string, AstNode[]> {
+  const localDeclarations = new Map<string, AstNode[]>();
+
+  for (const stmt of statements) {
+    if (!isAstNode(stmt)) {
+      continue;
+    }
+
+    if (
+      (stmt.type === 'FunctionDeclaration' ||
+        stmt.type === 'TSDeclareFunction' ||
+        stmt.type === 'ClassDeclaration' ||
+        stmt.type === 'TSInterfaceDeclaration' ||
+        stmt.type === 'TSTypeAliasDeclaration' ||
+        stmt.type === 'TSEnumDeclaration') &&
+      isAstNode(stmt.id) &&
+      typeof stmt.id.name === 'string'
+    ) {
+      registerLocalDeclaration(localDeclarations, stmt.id.name, stmt);
+    } else if (stmt.type === 'VariableDeclaration' && Array.isArray(stmt.declarations)) {
+      for (const declarator of stmt.declarations) {
+        if (
+          isAstNode(declarator) &&
+          isAstNode(declarator.id) &&
+          declarator.id.type === 'Identifier' &&
+          typeof declarator.id.name === 'string'
+        ) {
+          registerLocalDeclaration(localDeclarations, declarator.id.name, stmt);
+        }
+      }
+    }
+  }
+
+  return localDeclarations;
+}
+
 function collectAllowedJsDocStarts(sourceCode: SourceCode, relativePath: string): Set<number> {
   const allowedStarts = new Set<number>();
   const program = sourceCode.ast as unknown as AstNode;
   const statements = Array.isArray(program.body) ? program.body : [];
   const isDts = relativePath.endsWith('.d.ts');
+  const exportedLocalNames = new Set<string>();
 
   for (const stmt of statements) {
     if (!isAstNode(stmt)) {
@@ -434,8 +447,39 @@ function collectAllowedJsDocStarts(sourceCode: SourceCode, relativePath: string)
     ) {
       markAttachedJsDoc(sourceCode, stmt, allowedStarts);
       collectDeclarationAllowedJsDoc(sourceCode, stmt.declaration, allowedStarts);
+
+      if (stmt.type === 'ExportNamedDeclaration' && !stmt.source && Array.isArray(stmt.specifiers)) {
+        for (const specifier of stmt.specifiers) {
+          if (
+            isAstNode(specifier) &&
+            isAstNode(specifier.local) &&
+            specifier.local.type === 'Identifier' &&
+            typeof specifier.local.name === 'string'
+          ) {
+            exportedLocalNames.add(specifier.local.name);
+          }
+        }
+      } else if (
+        stmt.type === 'ExportDefaultDeclaration' &&
+        isAstNode(stmt.declaration) &&
+        stmt.declaration.type === 'Identifier' &&
+        typeof stmt.declaration.name === 'string'
+      ) {
+        exportedLocalNames.add(stmt.declaration.name);
+      }
     } else if (isDts && (stmt.type === 'TSModuleDeclaration' || stmt.type === 'TSGlobalDeclaration')) {
       collectAmbientModuleJsDoc(sourceCode, stmt, allowedStarts);
+    }
+  }
+
+  if (exportedLocalNames.size > 0) {
+    const localDeclarations = indexTopLevelLocalDeclarations(statements);
+
+    for (const name of exportedLocalNames) {
+      for (const decl of localDeclarations.get(name) ?? []) {
+        markAttachedJsDoc(sourceCode, decl, allowedStarts);
+        collectDeclarationAllowedJsDoc(sourceCode, decl, allowedStarts);
+      }
     }
   }
 
@@ -554,7 +598,7 @@ function getVueScriptLineOffset(relativePath: string, scriptText: string, rootDi
   return (fileText.slice(0, contentStart).match(/\n/g) ?? []).length;
 }
 
-export function classifyFileComments(
+function classifyFileComments(
   sourceCode: SourceCode,
   relativePath: string,
   rootDir: string = process.cwd(),
@@ -576,20 +620,10 @@ export function classifyFileComments(
   }));
 }
 
-export function findBannedComments(
-  sourceCode: SourceCode,
-  relativePath: string,
-  options: ClassifyOptions = {},
-): Comment[] {
+function findBannedComments(sourceCode: SourceCode, relativePath: string, options: ClassifyOptions = {}): Comment[] {
   return classifyComments(sourceCode, relativePath, options)
     .filter(({ kind }) => kind === 'banned')
     .map(({ comment }) => comment);
-}
-
-export function toRepoRelativePath(filename: string, rootDir: string = process.cwd()): string {
-  const absolute = path.isAbsolute(filename) ? filename : path.resolve(rootDir, filename);
-
-  return path.relative(rootDir, absolute).split(path.sep).join('/');
 }
 
 function parseNoCommentsOptions(
@@ -602,7 +636,7 @@ function parseNoCommentsOptions(
   allowTestFiles: boolean;
   exemptRegexes: RegExp[];
 } {
-  const opts = raw && typeof raw === 'object' ? (raw as NoCommentsOptions) : undefined;
+  const opts = raw && typeof raw === 'object' ? (raw as NoCommentsRuleOptions) : undefined;
   const rootDir = typeof opts?.rootDir === 'string' && opts.rootDir.length > 0 ? opts.rootDir : fallbackRootDir;
   const baselinePath =
     typeof opts?.baselinePath === 'string' && opts.baselinePath.length > 0
@@ -688,7 +722,7 @@ export const noCommentsRule = defineRule({
         }
 
         const allowed = baselinePath ? (getCachedNoCommentsBaseline(baselinePath)[relativePath] ?? 0) : 0;
-        const status = evaluateNoCommentsLimit(banned.length, allowed);
+        const status = evaluateRatchetLimit(banned.length, allowed);
 
         if (status === 'exceeded') {
           for (const comment of banned.slice(allowed)) {

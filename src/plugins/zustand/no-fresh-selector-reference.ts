@@ -1,24 +1,20 @@
 import { type ESTree, defineRule } from '@oxlint/plugins';
 
-const DEFAULT_STORE_NAME_PATTERN = /^use[A-Z]\w*Store$/;
-
-type StoreNamePatternOptions = {
-  storeNamePattern?: string;
-};
-
-function parseStoreNameRegex(raw: unknown): RegExp {
-  const opts = raw && typeof raw === 'object' ? (raw as StoreNamePatternOptions) : undefined;
-
-  if (typeof opts?.storeNamePattern === 'string' && opts.storeNamePattern.length > 0) {
-    return new RegExp(opts.storeNamePattern);
-  }
-
-  return DEFAULT_STORE_NAME_PATTERN;
-}
+import { FUNCTION_TYPES } from '../shared/ast.ts';
+import { DEFAULT_STORE_NAME_PATTERN, parseStoreNameRegex } from './store-name.ts';
 
 function isFresh(expr: ESTree.Node | null | undefined): boolean {
   if (!expr) {
     return false;
+  }
+
+  if (
+    expr.type === 'TSAsExpression' ||
+    expr.type === 'TSSatisfiesExpression' ||
+    expr.type === 'TSNonNullExpression' ||
+    expr.type === 'ParenthesizedExpression'
+  ) {
+    return isFresh(expr.expression);
   }
 
   if (expr.type === 'ObjectExpression' || expr.type === 'ArrayExpression') {
@@ -27,6 +23,44 @@ function isFresh(expr: ESTree.Node | null | undefined): boolean {
 
   if (expr.type === 'ConditionalExpression') {
     return isFresh(expr.consequent) || isFresh(expr.alternate);
+  }
+
+  if (expr.type === 'LogicalExpression') {
+    return isFresh(expr.left) || isFresh(expr.right);
+  }
+
+  return false;
+}
+
+function hasFreshReturn(node: unknown): boolean {
+  if (!node || typeof node !== 'object') {
+    return false;
+  }
+
+  if (Array.isArray(node)) {
+    return node.some((item) => hasFreshReturn(item));
+  }
+
+  const astNode = node as ESTree.Node;
+
+  if (typeof astNode.type !== 'string' || FUNCTION_TYPES.has(astNode.type)) {
+    return false;
+  }
+
+  if (astNode.type === 'ReturnStatement') {
+    return isFresh(astNode.argument);
+  }
+
+  const record = astNode as unknown as Record<string, unknown>;
+
+  for (const [key, value] of Object.entries(record)) {
+    if (key === 'parent' || key === 'loc' || key === 'range') {
+      continue;
+    }
+
+    if (hasFreshReturn(value)) {
+      return true;
+    }
   }
 
   return false;
@@ -83,16 +117,12 @@ export const noFreshSelectorReferenceRule = defineRule({
         return;
       }
 
-      for (const stmt of body.body) {
-        if (stmt.type === 'ReturnStatement' && isFresh(stmt.argument)) {
-          context.report({
-            node,
-            message:
-              'Selector returns a fresh reference — useSyncExternalStore re-renders forever. Wrap in useShallow or return a stable module constant.',
-          });
-
-          return;
-        }
+      if (hasFreshReturn(body.body)) {
+        context.report({
+          node,
+          message:
+            'Selector returns a fresh reference — useSyncExternalStore re-renders forever. Wrap in useShallow or return a stable module constant.',
+        });
       }
     }
 

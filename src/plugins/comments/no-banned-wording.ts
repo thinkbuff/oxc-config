@@ -1,8 +1,12 @@
-import { readFileSync, statSync } from 'node:fs';
-
 import { type Comment, type Context, defineRule } from '@oxlint/plugins';
 
-import { resolveOptionPath, toRepoRelativePath } from './no-comments.ts';
+import {
+  type RatchetStatus,
+  createMtimeJsonCache,
+  evaluateRatchetLimit,
+  resolveOptionPath,
+  toRepoRelativePath,
+} from './ratchet.ts';
 
 const DEFAULT_AUDIT_ENV_KEY = 'THINKBUFF_OXLINT_BANNED_WORDING_AUDIT';
 const AUDIT_MESSAGE_PREFIX = '__BANNED_WORDING_AUDIT__:';
@@ -12,20 +16,20 @@ export type BannedWordingTerm = {
   replacement: string;
 };
 
-export type BannedWordingHit = BannedWordingTerm & {
+type BannedWordingHit = BannedWordingTerm & {
   line: number;
 };
 
-export type BannedWordingFileLimit = Readonly<Record<string, number>>;
+type BannedWordingFileLimit = Readonly<Record<string, number>>;
 
-export type BannedWordingLimitDiff = {
+type BannedWordingLimitDiff = {
   term: string;
   actual: number;
   allowed: number;
-  status: 'ok' | 'exceeded' | 'below';
+  status: RatchetStatus;
 };
 
-export type NoBannedWordingOptions = {
+export type NoBannedWordingRuleOptions = {
   rootDir?: string;
   termsPath?: string;
   terms?: BannedWordingTerm[];
@@ -33,48 +37,10 @@ export type NoBannedWordingOptions = {
   auditEnvKey?: string;
 };
 
-const termsCache = new Map<string, { mtimeMs: number; data: readonly BannedWordingTerm[] }>();
-const baselineCache = new Map<string, { mtimeMs: number; data: Readonly<Record<string, BannedWordingFileLimit>> }>();
+const getCachedBannedWordingTerms = createMtimeJsonCache<readonly BannedWordingTerm[]>();
+const getCachedBannedWordingBaseline = createMtimeJsonCache<Readonly<Record<string, BannedWordingFileLimit>>>();
 
-export function loadBannedWordingTerms(filePath: string): BannedWordingTerm[] {
-  return JSON.parse(readFileSync(filePath, 'utf8')) as BannedWordingTerm[];
-}
-
-export function getCachedBannedWordingTerms(filePath: string): readonly BannedWordingTerm[] {
-  const { mtimeMs } = statSync(filePath);
-  const cached = termsCache.get(filePath);
-
-  if (!cached || cached.mtimeMs !== mtimeMs) {
-    termsCache.set(filePath, { mtimeMs, data: loadBannedWordingTerms(filePath) });
-  }
-
-  return termsCache.get(filePath)?.data ?? [];
-}
-
-export function loadBannedWordingBaseline(filePath: string): Readonly<Record<string, BannedWordingFileLimit>> {
-  return JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, BannedWordingFileLimit>;
-}
-
-function getCachedBannedWordingBaseline(filePath: string): Readonly<Record<string, BannedWordingFileLimit>> {
-  const { mtimeMs } = statSync(filePath);
-  const cached = baselineCache.get(filePath);
-
-  if (!cached || cached.mtimeMs !== mtimeMs) {
-    baselineCache.set(filePath, { mtimeMs, data: loadBannedWordingBaseline(filePath) });
-  }
-
-  return baselineCache.get(filePath)?.data ?? {};
-}
-
-export function evaluateBannedWordingLimit(actualCount: number, allowedCount: number): 'ok' | 'exceeded' | 'below' {
-  if (actualCount > allowedCount) {
-    return 'exceeded';
-  }
-
-  return actualCount < allowedCount ? 'below' : 'ok';
-}
-
-export function compareBannedWordingCounts(
+function compareBannedWordingCounts(
   actual: Readonly<Record<string, number>>,
   allowed: Readonly<Record<string, number>>,
 ): BannedWordingLimitDiff[] {
@@ -90,13 +56,13 @@ export function compareBannedWordingCounts(
         term,
         actual: actualCount,
         allowed: allowedCount,
-        status: evaluateBannedWordingLimit(actualCount, allowedCount),
+        status: evaluateRatchetLimit(actualCount, allowedCount),
       };
     })
     .filter((diff) => diff.status !== 'ok');
 }
 
-export function findBannedWordingHits(text: string, terms: readonly BannedWordingTerm[]): BannedWordingHit[] {
+function findBannedWordingHits(text: string, terms: readonly BannedWordingTerm[]): BannedWordingHit[] {
   const hits: BannedWordingHit[] = [];
 
   for (const { term, replacement } of terms) {
@@ -116,7 +82,7 @@ export function findBannedWordingHits(text: string, terms: readonly BannedWordin
   return hits.sort((a, b) => a.line - b.line);
 }
 
-function resolveTerms(opts: NoBannedWordingOptions | undefined, rootDir: string): readonly BannedWordingTerm[] {
+function resolveTerms(opts: NoBannedWordingRuleOptions | undefined, rootDir: string): readonly BannedWordingTerm[] {
   if (!opts) {
     return [];
   }
@@ -175,7 +141,7 @@ export const noBannedWordingRule = defineRule({
     },
   },
   create(context: Context) {
-    const raw = context.options?.[0] as NoBannedWordingOptions | undefined;
+    const raw = context.options?.[0] as NoBannedWordingRuleOptions | undefined;
     const rootDir =
       typeof raw?.rootDir === 'string' && raw.rootDir.length > 0 ? raw.rootDir : (context.cwd ?? process.cwd());
     const terms = resolveTerms(raw, rootDir);

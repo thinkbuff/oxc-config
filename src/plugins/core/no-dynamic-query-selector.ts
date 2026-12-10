@@ -1,20 +1,15 @@
 import { type ESTree, defineRule } from '@oxlint/plugins';
 
+import { isMethodCall } from '../shared/ast.ts';
+
 function isCssEscapeCall(expr: ESTree.Node | null | undefined): boolean {
-  if (expr?.type !== 'CallExpression') {
+  if (!expr || !isMethodCall(expr, 'escape')) {
     return false;
   }
 
-  const callee = expr.callee;
+  const callee = expr.callee as ESTree.MemberExpression;
 
-  return (
-    callee.type === 'MemberExpression' &&
-    !callee.computed &&
-    callee.object.type === 'Identifier' &&
-    callee.object.name === 'CSS' &&
-    callee.property.type === 'Identifier' &&
-    callee.property.name === 'escape'
-  );
+  return callee.object.type === 'Identifier' && callee.object.name === 'CSS';
 }
 
 function isSafeSelectorExpr(expr: ESTree.Node): boolean {
@@ -44,16 +39,7 @@ export const noDynamicQuerySelectorRule = defineRule({
   createOnce(context) {
     return {
       CallExpression(node: ESTree.CallExpression) {
-        const callee = node.callee;
-
-        if (callee.type !== 'MemberExpression' || callee.computed) {
-          return;
-        }
-
-        if (
-          callee.property.type !== 'Identifier' ||
-          (callee.property.name !== 'querySelector' && callee.property.name !== 'querySelectorAll')
-        ) {
+        if (!isMethodCall(node, 'querySelector') && !isMethodCall(node, 'querySelectorAll')) {
           return;
         }
 

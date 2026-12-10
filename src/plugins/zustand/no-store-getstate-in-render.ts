@@ -1,22 +1,7 @@
 import { type ESTree, defineRule } from '@oxlint/plugins';
 
-import { FUNCTION_TYPES, type NodeWithParent } from '../shared/ast.ts';
-
-const DEFAULT_STORE_NAME_PATTERN = /^use[A-Z]\w*Store$/;
-
-type StoreNamePatternOptions = {
-  storeNamePattern?: string;
-};
-
-function parseStoreNameRegex(raw: unknown): RegExp {
-  const opts = raw && typeof raw === 'object' ? (raw as StoreNamePatternOptions) : undefined;
-
-  if (typeof opts?.storeNamePattern === 'string' && opts.storeNamePattern.length > 0) {
-    return new RegExp(opts.storeNamePattern);
-  }
-
-  return DEFAULT_STORE_NAME_PATTERN;
-}
+import { type NodeWithParent, findEnclosingFunction } from '../shared/ast.ts';
+import { DEFAULT_STORE_NAME_PATTERN, parseStoreNameRegex } from './store-name.ts';
 
 function boundName(fn: ESTree.Node): string | null {
   if ((fn.type === 'FunctionDeclaration' || fn.type === 'FunctionExpression') && fn.id?.name) {
@@ -67,24 +52,20 @@ export const noStoreGetStateInRenderRule = defineRule({
         return;
       }
 
-      let cursor = (node as NodeWithParent).parent;
+      const enclosingFn = findEnclosingFunction(node);
 
-      while (cursor) {
-        if (FUNCTION_TYPES.has(cursor.type)) {
-          const name = boundName(cursor);
+      if (!enclosingFn) {
+        return;
+      }
 
-          if (name !== null && (/^[A-Z]/.test(name) || /^use[A-Z]/.test(name))) {
-            context.report({
-              node,
-              message:
-                'use*Store.getState() at render time never re-subscribes — use a selector (use*Store(s => …)) for reactive reads, or move the read inside an event handler/effect.',
-            });
-          }
+      const name = boundName(enclosingFn);
 
-          return;
-        }
-
-        cursor = (cursor as NodeWithParent).parent;
+      if (name !== null && (/^[A-Z]/.test(name) || /^use[A-Z]/.test(name))) {
+        context.report({
+          node,
+          message:
+            'use*Store.getState() at render time never re-subscribes — use a selector (use*Store(s => …)) for reactive reads, or move the read inside an event handler/effect.',
+        });
       }
     }
 

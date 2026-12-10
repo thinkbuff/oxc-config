@@ -1,3 +1,4 @@
+import type { NoInitScriptStorageWithReloadOptions } from '../plugins/playwright.ts';
 import type { LintConfig, LintRules, PlaywrightPresetOptions } from './types.ts';
 
 const DEFAULT_PLAYWRIGHT_FILES = ['tests/e2e/**', 'e2e/**', '**/*.e2e.{ts,tsx}'];
@@ -5,7 +6,7 @@ const DEFAULT_PLAYWRIGHT_FILES = ['tests/e2e/**', 'e2e/**', '**/*.e2e.{ts,tsx}']
 export function createPlaywrightLintConfig(options: PlaywrightPresetOptions = {}): LintConfig {
   const { files = DEFAULT_PLAYWRIGHT_FILES, ignoreStorageKeys, ignoreStorageKeyPrefixes, rules: extraRules } = options;
 
-  const initScriptOption: Record<string, string[]> = {};
+  const initScriptOption: NoInitScriptStorageWithReloadOptions = {};
 
   if (ignoreStorageKeys) {
     initScriptOption.ignoreKeys = ignoreStorageKeys;

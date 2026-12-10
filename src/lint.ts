@@ -62,43 +62,68 @@ export function mergeLintConfig(...configs: Array<LintConfig | undefined>): Lint
       continue;
     }
 
-    if (config.plugins) {
-      result.plugins = dedupeItems([...(result.plugins ?? []), ...config.plugins]);
+    const {
+      plugins,
+      jsPlugins,
+      options,
+      env,
+      globals,
+      settings,
+      rules,
+      categories,
+      extends: extendsList,
+      ignorePatterns,
+      overrides,
+      ...rest
+    } = config;
+
+    Object.assign(result, rest);
+
+    if (plugins) {
+      result.plugins = dedupeItems([...(result.plugins ?? []), ...plugins]);
     }
 
-    if (config.jsPlugins === null) {
+    if (jsPlugins === null) {
       result.jsPlugins = null;
-    } else if (config.jsPlugins) {
+    } else if (jsPlugins) {
       const prev = Array.isArray(result.jsPlugins) ? result.jsPlugins : [];
-      result.jsPlugins = mergeJsPlugins(prev, config.jsPlugins);
+      result.jsPlugins = mergeJsPlugins(prev, jsPlugins);
     }
 
-    if (config.options) {
-      result.options = { ...result.options, ...config.options };
+    if (options) {
+      result.options = { ...result.options, ...options };
     }
 
-    if (config.env) {
-      result.env = { ...result.env, ...config.env };
+    if (env) {
+      result.env = { ...result.env, ...env };
     }
 
-    if (config.globals) {
-      result.globals = { ...result.globals, ...config.globals };
+    if (globals) {
+      result.globals = { ...result.globals, ...globals };
     }
 
-    if (config.settings) {
-      result.settings = { ...result.settings, ...config.settings };
+    if (settings) {
+      result.settings = { ...result.settings, ...settings };
     }
 
-    if (config.rules) {
-      result.rules = { ...result.rules, ...config.rules };
+    if (rules) {
+      result.rules = { ...result.rules, ...rules };
     }
 
-    if (config.ignorePatterns) {
-      result.ignorePatterns = dedupeItems([...(result.ignorePatterns ?? []), ...config.ignorePatterns]);
+    if (categories) {
+      result.categories = { ...result.categories, ...categories };
     }
 
-    if (config.overrides) {
-      result.overrides = [...(result.overrides ?? []), ...config.overrides];
+    if (extendsList) {
+      result.extends = [...(result.extends ?? []), ...extendsList];
+    }
+
+    if (ignorePatterns) {
+      result.ignorePatterns = dedupeItems([...(result.ignorePatterns ?? []), ...ignorePatterns]);
+    }
+
+    if (overrides) {
+      result.overrides = [...(result.overrides ?? []), ...overrides];
     }
   }
 
@@ -117,7 +142,7 @@ function resolveToggleConfig<T extends object>(
 }
 
 function applyDisablePlugins(config: LintConfig, disablePlugins: readonly LintPluginName[] | undefined): LintConfig {
-  if (!disablePlugins || disablePlugins.length === 0 || !config.plugins) {
+  if (!disablePlugins || disablePlugins.length === 0) {
     return config;
   }
 
@@ -125,7 +150,16 @@ function applyDisablePlugins(config: LintConfig, disablePlugins: readonly LintPl
 
   return {
     ...config,
-    plugins: config.plugins.filter((plugin) => !disabled.has(plugin)),
+    ...(config.plugins ? { plugins: config.plugins.filter((plugin) => !disabled.has(plugin)) } : {}),
+    ...(config.overrides
+      ? {
+          overrides: config.overrides.map((override) =>
+            override.plugins
+              ? { ...override, plugins: override.plugins.filter((plugin) => !disabled.has(plugin)) }
+              : override,
+          ),
+        }
+      : {}),
   };
 }
 

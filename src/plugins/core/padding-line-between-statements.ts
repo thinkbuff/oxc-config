@@ -86,9 +86,13 @@ export const paddingLineBetweenStatementsRule = defineRule({
     }
 
     function checkConditionAfter(node: StatementNode): void {
-      const next = getNextSibling(node);
+      const next = getNextSibling(node) as StatementNode | undefined;
 
       if (!next) {
+        return;
+      }
+
+      if (next.type === 'ReturnStatement' && !isSwitchCaseReturn(next)) {
         return;
       }
 

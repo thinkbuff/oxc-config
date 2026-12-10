@@ -5,6 +5,12 @@ import { createOxcConfig } from './src/index.ts';
 const { fmt, lint } = createOxcConfig({
   strict: true,
   testing: true,
+  format: {
+    ignorePatterns: ['tests/fixtures/**'],
+  },
+  lint: {
+    ignorePatterns: ['tests/fixtures/**'],
+  },
 });
 
 export default defineConfig({
@@ -37,6 +43,9 @@ export default defineConfig({
       generator: 'tsrs',
     },
     exports: true,
+  },
+  test: {
+    exclude: ['**/node_modules/**', '**/dist/**', 'tests/fixtures/**'],
   },
   fmt,
   lint,
