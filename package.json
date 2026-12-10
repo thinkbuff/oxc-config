@@ -46,7 +46,7 @@
     "check": "vp check --deny-warnings",
     "lint": "vp lint",
     "fmt": "vp fmt",
-    "release": "changelogen --release",
+    "release": "changelogen --release --no-github",
     "prepublishOnly": "vp run build",
     "prepare": "vp config"
   },

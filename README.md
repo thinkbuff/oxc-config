@@ -120,4 +120,4 @@ vp check --deny-warnings
 vp test
 ```
 
-Release with `pnpm release` (`changelogen --release`), then push the `v*` tag to trigger `.github/workflows/release.yml` (npm OIDC Trusted Publishing).
+Release with `pnpm release` (`changelogen --release --no-github`), then push the `v*` tag to trigger `.github/workflows/release.yml` (npm OIDC Trusted Publishing).
