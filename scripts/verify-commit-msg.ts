@@ -69,22 +69,22 @@ function isExemptHeader(header: string): boolean {
 
 function diagnoseHeaderMismatch(header: string): string {
   if (/^[A-Z]+(?:\(|!?:)/.test(header)) {
-    return '提交类型必须使用小写字母，格式：<type>(<scope>)?!?: <subject>';
+    return 'Commit type must be lowercase. Expected format: <type>(<scope>)?!?: <subject>';
   }
 
   if (/^[a-z]+\([^)]+\)!?:/.test(header) && !/^[a-z]+\([a-z0-9][a-z0-9._/-]*\)!?:/.test(header)) {
-    return '提交范围（scope）仅允许小写字母、数字以及「.」「_」「/」「-」';
+    return 'Commit scope may only contain lowercase letters, digits, ".", "_", "/", and "-"';
   }
 
   if (/^[a-z]+(?:\([^)]*\))?!?:\S/.test(header)) {
-    return '提交标题冒号后必须保留一个空格，格式：<type>(<scope>)?!?: <subject>';
+    return 'Commit header must have a single space after ":". Expected format: <type>(<scope>)?!?: <subject>';
   }
 
   if (/^[a-z]+(?:\([^)]*\))?!?:\s*$/.test(header)) {
-    return '提交描述不能为空，格式：<type>(<scope>)?!?: <subject>';
+    return 'Commit subject must not be empty. Expected format: <type>(<scope>)?!?: <subject>';
   }
 
-  return '提交标题不符合格式：<type>(<scope>)?!?: <subject>';
+  return 'Commit header does not match expected format: <type>(<scope>)?!?: <subject>';
 }
 
 function hasBlankLineBeforeFooterBlock(lines: readonly string[], footerIndex: number): boolean {
@@ -103,23 +103,23 @@ function hasBlankLineBeforeFooterBlock(lines: readonly string[], footerIndex: nu
 
 function validateBodyListLine(line: string, lineNumber: number): string | undefined {
   if (/^\s*\*(?:\s|$)/.test(line)) {
-    return `第 ${String(lineNumber)} 行：无序列表请统一使用「- 」，不要使用「*」`;
+    return `Line ${String(lineNumber)}: use "- " instead of "*" for unordered list items`;
   }
 
   if (/^\s*•/.test(line)) {
-    return `第 ${String(lineNumber)} 行：无序列表请统一使用「- 」，不要使用「•」`;
+    return `Line ${String(lineNumber)}: use "- " instead of "•" for unordered list items`;
   }
 
   if (/^\s*-\s*$/.test(line)) {
-    return `第 ${String(lineNumber)} 行：无序列表项不能为空`;
+    return `Line ${String(lineNumber)}: unordered list item must not be empty`;
   }
 
   if (/^\s*-\s{2,}\S/.test(line)) {
-    return `第 ${String(lineNumber)} 行：无序列表标记「-」后仅保留一个空格`;
+    return `Line ${String(lineNumber)}: use a single space after "-" in unordered list items`;
   }
 
   if (/^\s*-(?![-\d])\S/.test(line)) {
-    return `第 ${String(lineNumber)} 行：无序列表标记「-」后必须保留一个空格`;
+    return `Line ${String(lineNumber)}: add a space after "-" in unordered list items`;
   }
 
   return undefined;
@@ -129,7 +129,7 @@ function validateBodyAndFooters(lines: readonly string[]): string[] {
   const errors: string[] = [];
 
   if ((lines[1] ?? '').trim() !== '') {
-    errors.push('提交标题与正文或页脚之间必须保留一个空行');
+    errors.push('A blank line is required between the commit header and body or footer');
   }
 
   let inCodeBlock = false;
@@ -153,11 +153,13 @@ function validateBodyAndFooters(lines: readonly string[]): string[] {
       const rest = breakingMatch.groups?.rest ?? '';
 
       if (!/^ \S/.test(rest)) {
-        errors.push(`第 ${String(lineNumber)} 行：BREAKING CHANGE 页脚冒号后须有一个空格与非空说明`);
+        errors.push(
+          `Line ${String(lineNumber)}: BREAKING CHANGE footer must have a single space and non-empty description after ":"`,
+        );
       }
 
       if (!hasBlankLineBeforeFooterBlock(lines, i)) {
-        errors.push(`第 ${String(lineNumber)} 行：BREAKING CHANGE 页脚块上方必须保留一个空行`);
+        errors.push(`Line ${String(lineNumber)}: a blank line is required before the BREAKING CHANGE footer block`);
       }
 
       continue;
@@ -181,7 +183,7 @@ export function validateCommitMessage(rawMessage: string): CommitValidationResul
     return {
       valid: false,
       header,
-      errors: ['提交信息不能为空'],
+      errors: ['Commit message must not be empty'],
     };
   }
 
@@ -197,7 +199,7 @@ export function validateCommitMessage(rawMessage: string): CommitValidationResul
   const errors: string[] = [];
 
   if (header.length > MAX_HEADER_LENGTH) {
-    errors.push(`提交标题长度不能超过 ${String(MAX_HEADER_LENGTH)} 个字符（当前 ${String(header.length)} 个字符）`);
+    errors.push(`Commit header must not exceed ${String(MAX_HEADER_LENGTH)} characters (got ${String(header.length)})`);
   }
 
   const match = HEADER_PATTERN.exec(header);
@@ -209,11 +211,11 @@ export function validateCommitMessage(rawMessage: string): CommitValidationResul
     const subject = match.groups?.subject ?? '';
 
     if (!ALLOWED_TYPE_SET.has(type)) {
-      errors.push(`不支持的提交类型「${type}」，可选值：${ALLOWED_TYPES.join(', ')}`);
+      errors.push(`Unsupported commit type "${type}". Allowed types: ${ALLOWED_TYPES.join(', ')}`);
     }
 
     if (/^[A-Z]/.test(subject)) {
-      errors.push('提交描述以英文字母开头时首字母必须为小写');
+      errors.push('Commit subject must start with a lowercase letter when starting with an English word');
     }
   }
 
@@ -265,24 +267,24 @@ export function validateCommitRange(range: string): RangeCommitFailure[] {
 
 function buildUsageExamples(): string[] {
   return [
-    `允许的类型：${ALLOWED_TYPES.join(', ')}`,
-    '合法示例：',
-    '  feat: 新增提交信息校验脚本',
+    `Allowed types: ${ALLOWED_TYPES.join(', ')}`,
+    'Examples:',
+    '  feat: add commit message verification script',
     '  fix(lint): handle empty override array',
     '  chore(release): v0.0.3',
     '  feat(lint)!: require node 24',
     '',
-    '  - 调整 engines.node 为 ^24.11.0 || >=26.0.0',
+    '  - Update engines.node to ^24.11.0 || >=26.0.0',
     '',
-    '  BREAKING CHANGE: 不再支持 Node.js 22',
+    '  BREAKING CHANGE: drop support for Node.js 22',
   ];
 }
 
 export function formatFailureReport(errors: readonly string[], header?: string): string {
-  const lines = ['提交信息不符合规范：'];
+  const lines = ['Invalid commit message:'];
 
   if (header !== undefined && header !== '') {
-    lines.push(`当前标题：${header}`);
+    lines.push(`Header: ${header}`);
   }
 
   for (const error of errors) {
@@ -300,7 +302,7 @@ function main(argv: readonly string[]): void {
     const range = argv[1];
 
     if (!range) {
-      process.stderr.write('用法：vpx ./scripts/verify-commit-msg.ts --range <base>..<head>\n');
+      process.stderr.write('Usage: vpx ./scripts/verify-commit-msg.ts --range <base>..<head>\n');
       process.exitCode = 1;
 
       return;
@@ -314,7 +316,7 @@ function main(argv: readonly string[]): void {
       );
 
       process.stderr.write(
-        `以下提交信息不符合规范：\n\n${blocks.join('\n\n')}\n\n${buildUsageExamples().join('\n')}\n`,
+        `Invalid commit messages found:\n\n${blocks.join('\n\n')}\n\n${buildUsageExamples().join('\n')}\n`,
       );
       process.exitCode = 1;
     }
@@ -325,7 +327,7 @@ function main(argv: readonly string[]): void {
   const filePath = argv[0];
 
   if (!filePath) {
-    process.stderr.write('用法：vpx ./scripts/verify-commit-msg.ts <commit-msg-file | --range <base>..<head>>\n');
+    process.stderr.write('Usage: vpx ./scripts/verify-commit-msg.ts <commit-msg-file | --range <base>..<head>>\n');
     process.exitCode = 1;
 
     return;

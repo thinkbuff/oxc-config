@@ -44,11 +44,11 @@ describe('verify-commit-msg', () => {
     for (const type of ['types', 'examples', 'feature', 'update']) {
       const result = validateCommitMessage(`${type}: update declaration`);
       expect(result.valid).toBe(false);
-      expect(result.errors[0]).toContain(`不支持的提交类型「${type}」`);
+      expect(result.errors[0]).toContain(`Unsupported commit type "${type}"`);
     }
   });
 
-  it('supports scopes, breaking change markers, and Chinese subjects', () => {
+  it('supports scopes, breaking change markers, and non-ASCII subjects', () => {
     const samples = [
       'chore(ci): set minimumReleaseAge to 60 in pnpm-workspace.yaml',
       'chore(release): v0.0.2',
@@ -121,7 +121,7 @@ describe('verify-commit-msg', () => {
     const missingBlank = ['fix: harden custom rules', '- missing blank line'].join('\n');
     const result = validateCommitMessage(missingBlank);
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain('提交标题与正文或页脚之间必须保留一个空行');
+    expect(result.errors).toContain('A blank line is required between the commit header and body or footer');
   });
 
   it('enforces lightweight unordered list formatting while avoiding false positives', () => {
@@ -148,13 +148,13 @@ describe('verify-commit-msg', () => {
     expect(validateCommitMessage(validMessage).valid).toBe(true);
 
     const invalidCases = [
-      ['* invalid asterisk', '不要使用「*」'],
-      ['• invalid bullet', '不要使用「•」'],
-      ['-', '不能为空'],
-      ['-   ', '不能为空'],
-      ['-  double space', '仅保留一个空格'],
-      ['-missing-space', '必须保留一个空格'],
-      ['-中文缺少空格', '必须保留一个空格'],
+      ['* invalid asterisk', 'instead of "*"'],
+      ['• invalid bullet', 'instead of "•"'],
+      ['-', 'must not be empty'],
+      ['-   ', 'must not be empty'],
+      ['-  double space', 'single space after "-"'],
+      ['-missing-space', 'add a space after "-"'],
+      ['-中文缺少空格', 'add a space after "-"'],
     ] as const;
 
     for (const [badLine, expectedHint] of invalidCases) {
@@ -200,7 +200,7 @@ describe('verify-commit-msg', () => {
   });
 
   it('runs via CLI against a commit message file', () => {
-    const validFile = writeTempCommitFile('feat: 新增提交校验\n');
+    const validFile = writeTempCommitFile('feat: add commit verification\n');
     const validRun = spawnSync(VPX_BIN, [SCRIPT_PATH, validFile], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
@@ -215,6 +215,6 @@ describe('verify-commit-msg', () => {
     });
 
     expect(invalidRun.status).toBe(1);
-    expect(invalidRun.stderr).toContain('提交信息不符合规范');
+    expect(invalidRun.stderr).toContain('Invalid commit message:');
   });
 });
