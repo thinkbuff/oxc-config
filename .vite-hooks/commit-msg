@@ -1,0 +1,1 @@
+vpx ./scripts/verify-commit-msg.ts "$1"
