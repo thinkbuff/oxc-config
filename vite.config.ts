@@ -36,9 +36,6 @@ export default defineConfig({
       'plugins/playwright': 'src/plugins/playwright.ts',
       'plugins/comments': 'src/plugins/comments.ts',
     },
-    deps: {
-      resolveDepSubpath: true,
-    },
     dts: {
       generator: 'tsrs',
     },
